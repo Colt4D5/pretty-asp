@@ -1,0 +1,119 @@
+{
+  "name": "asp-formatter",
+  "displayName": "ASP Classic Formatter",
+  "description": "Auto-format Classic ASP (.asp) mixing VBScript and HTML. Format whole documents or selections with configurable preferences.",
+  "version": "0.0.1",
+  "publisher": "colton",
+  "author": {
+    "name": "Colton"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://example.com/colton/asp-formatter.git"
+  },
+  "engines": {
+    "vscode": "^1.84.0"
+  },
+  "categories": [
+    "Formatters"
+  ],
+  "keywords": [
+    "asp",
+    "classic asp",
+    "vbscript",
+    "formatter",
+    "html"
+  ],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "asp",
+        "aliases": ["ASP", "ASP Classic"],
+        "extensions": [".asp", ".asa"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "aspFormatter.formatDocument",
+        "title": "ASP: Format Document"
+      },
+      {
+        "command": "aspFormatter.formatSelection",
+        "title": "ASP: Format Selection"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "aspFormatter.formatDocument",
+          "group": "navigation@100",
+          "when": "editorLangId == asp && !editorHasSelection"
+        },
+        {
+          "command": "aspFormatter.formatSelection",
+          "group": "navigation@100",
+          "when": "editorLangId == asp && editorHasSelection"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "ASP Formatter",
+      "properties": {
+        "aspFormatter.indentStyle": {
+          "type": "string",
+          "enum": ["spaces", "tabs"],
+          "default": "spaces",
+          "description": "Indentation style for ASP/HTML."
+        },
+        "aspFormatter.indentSize": {
+          "type": "integer",
+          "default": 2,
+          "minimum": 1,
+          "description": "Number of spaces per indent when indentStyle is 'spaces'."
+        },
+        "aspFormatter.endOfLine": {
+          "type": "string",
+          "enum": ["auto", "lf", "crlf"],
+          "default": "auto",
+          "description": "EOL sequence to use when rewriting lines."
+        },
+        "aspFormatter.trimTrailingWhitespace": {
+          "type": "boolean",
+          "default": true,
+          "description": "Trim trailing whitespace on formatted lines."
+        },
+        "aspFormatter.alignAspDelimiters": {
+          "type": "boolean",
+          "default": true,
+          "description": "Align <% and %> delimiters with the surrounding indentation."
+        },
+        "aspFormatter.html.bracketsOnNewLine": {
+          "type": "boolean",
+          "default": false,
+          "description": "Place '>' of opening HTML tag on its own line when attributes wrap."
+        },
+        "aspFormatter.vb.compactElse": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep Else/ElseIf indented under the matching If head (no extra outdent)."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+  "package": "vsce package",
+    "test": "echo 'No tests yet'"
+  },
+  "devDependencies": {
+  "@types/vscode": "^1.84.0",
+  "typescript": "^5.4.0",
+  "@vscode/vsce": "^3.0.0"
+  }
+}

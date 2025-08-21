@@ -1,0 +1,7 @@
+node_modules/.bin
+.vscode/**
+out/test/**
+.git/**
+.github/**
+**/*.map
+**/*.ts
