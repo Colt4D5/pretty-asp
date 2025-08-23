@@ -89,6 +89,7 @@ export function formatAsp(input: string, document: vscode.TextDocument, eolOverr
 
   let indent = 0;
   let inAsp = false;
+  let vbDepth = 0; // indentation depth within multi-line ASP block
   const out: string[] = [];
 
   // HTML helpers
@@ -99,8 +100,25 @@ export function formatAsp(input: string, document: vscode.TextDocument, eolOverr
 
   // VB helpers
   const vbEndFirst = /^(?:End\s+(?:If|Sub|Function|Select|With|Class|Property)|Loop|Wend|Next)\b/i;
-  const vbElseMid = /^(?:Else(?:If\b.*\bThen)?|Case\b.*)\b/i; // outdent-then-open
   const vbOpenAfter = /^(?:If\b.*\bThen\b(?!.*\bEnd If\b)|For\b|Do\b|While\b|Select\s+Case\b|Sub\b|Function\b|With\b|Class\b|Property\b)\b/i;
+
+    // Helper to classify a VB code line (without ASP delimiters)
+    function classifyVB(vbLine: string) {
+      const trimmed = vbLine.trim();
+      let singleLineIf = false;
+      if (/^If\b/i.test(trimmed)) {
+        const thenIdx = trimmed.toLowerCase().lastIndexOf('then');
+        if (thenIdx !== -1) {
+          const afterThen = trimmed.slice(thenIdx + 4).trim();
+          if (afterThen.length > 0 && afterThen[0] !== "'") singleLineIf = true;
+        }
+      }
+      const isEnd = vbEndFirst.test(trimmed);
+      const isElseLike = /^(?:Else(?:If\b.*\bThen)?|Case\b.*)/i.test(trimmed); // Else, ElseIf, Case
+      const isPureMultiIf = /^If\b.*\bThen$/i.test(trimmed); // ends with Then only
+      const isOpener = (!singleLineIf && (isPureMultiIf || (vbOpenAfter.test(trimmed) && !isEnd && !isElseLike)));
+      return { isEnd, isElseLike, isOpener, singleLineIf };
+    }
 
   for (let i = 0; i < lines.length; i++) {
     let raw = lines[i];
@@ -112,7 +130,7 @@ export function formatAsp(input: string, document: vscode.TextDocument, eolOverr
   const hasAspOpenTok = /<%[\-=!]?/.test(raw);
   const hasAspCloseTok = /%>/.test(raw);
   const hasAsp = hasAspOpenTok || hasAspCloseTok || inAsp;
-    const codePart = hasAsp ? raw.replace(/<%[\-=!]?/g, '').replace(/%>/g, '') : '';
+  // codePart no longer needed (vbDepth logic handles indentation)
 
     // Compute pre-close (outdent before print) and post-open (indent after print)
     let preClose = 0;
@@ -143,20 +161,7 @@ export function formatAsp(input: string, document: vscode.TextDocument, eolOverr
       }
     }
 
-    // VB deltas (only when ASP code present on the line)
-    if (hasAsp) {
-      const vb = codePart.trim();
-      if (vbEndFirst.test(vb)) {
-        preClose += 1;
-      } else if (vbElseMid.test(vb)) {
-        // Else/ElseIf/Case align with the parent block
-        preClose += 1; // outdent before printing
-        postOpen += 1; // then open the new sibling block
-      }
-      if (vbOpenAfter.test(vb)) {
-        postOpen += 1;
-      }
-    }
+  // Remove VB influence from global HTML indent; handle with vbDepth locally.
 
   const baseIndent = Math.max(0, indent - preClose);
   let lineText = raw.trimStart();
@@ -177,29 +182,142 @@ export function formatAsp(input: string, document: vscode.TextDocument, eolOverr
         lineText = onlyDelim; // remove incidental spaces; we'll re-indent below
       }
     }
+    const openIdx = lineText.indexOf('<%');
+    const closeIdx = lineText.indexOf('%>');
 
-    // If we're inside ASP and the line ends with an inline %>, split it to its own line
-    if (inAsp && /%>\s*$/.test(lineText) && lineText.trim() !== '%>') {
-      const before = lineText.replace(/%>\s*$/, '').replace(/[ \t]+$/g, '');
-      // normalize VB spacing on the code part
-      const normalized = normalizeVbSpacing(before);
-      out.push(makeIndent(baseIndent, cfg) + normalized);
-      out.push(makeIndent(baseIndent, cfg) + '%>');
-      // Update indent for next line and toggle ASP state as usual below
-    } else {
-      // Inside ASP blocks, keep code at base indent (no extra level), and normalize spacing
-      const isDelimiterOnly = /^(?:<%[\-=!]?|%>)\s*$/.test(lineText.trim());
-      const codeText = inAsp && !isDelimiterOnly ? normalizeVbSpacing(lineText) : lineText;
-      const displayIndent = baseIndent; // do not add extra level inside ASP
-      out.push(makeIndent(displayIndent, cfg) + codeText);
+    // SINGLE-LINE ASP BLOCK (<% code %>)
+    const trimmedLine = lineText.trim();
+    const pureSingleAsp = /^<%[=!-]?.*%>$/.test(trimmedLine);
+    if (pureSingleAsp && openIdx !== -1 && closeIdx !== -1 && openIdx < closeIdx) {
+      const tokenMatch = trimmedLine.match(/^<%[=!-]?/);
+      if (tokenMatch) {
+        const token = tokenMatch[0];
+        const innerRaw = trimmedLine.slice(token.length, trimmedLine.length - 2); // drop %>
+        const codeInner = normalizeVbSpacing(innerRaw.trim());
+        if (token === '<%=' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(codeInner)) {
+          out.push(makeIndent(baseIndent, cfg) + token + codeInner + '%>');
+        } else if (token === '<%=') {
+          const formatted = codeInner.length ? `${token} ${codeInner} %>` : token + '%>';
+          out.push(makeIndent(baseIndent, cfg) + formatted);
+        } else {
+          const formatted = codeInner.length ? `${token} ${codeInner} %>` : token + '%>';
+          out.push(makeIndent(baseIndent, cfg) + formatted);
+        }
+        continue;
+      }
+    } else if (!inAsp && hasAspOpenTok && hasAspCloseTok && !pureSingleAsp) {
+      // Inline ASP expression(s) embedded in HTML/text (both delimiters on same line, not already inside a multi-line block);
+      // rewrite each expression but keep surrounding HTML/text intact.
+      const replaced = lineText.replace(/<%[=!-]?([\s\S]*?)%>/g, (m, g1) => {
+        const token = m.match(/^<%[=!-]?/)! [0];
+        const inner = normalizeVbSpacing(g1.trim());
+        if (token === '<%=' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(inner)) {
+          return token + inner + '%>';
+        }
+        if (token === '<%=') {
+          return inner.length ? `${token} ${inner} %>` : token + '%>';
+        }
+        return inner.length ? `${token} ${inner} %>` : token + '%>';
+      });
+      out.push(makeIndent(baseIndent, cfg) + replaced);
+      continue;
     }
+
+    // MULTI-LINE OPEN: line has opening <% without %> (or we are already inside)
+    let skipStateReset = false;
+    if (hasAspOpenTok && !hasAspCloseTok) {
+      // Separate any code after opening token to its own logical line
+      const tokenMatch = lineText.match(/<%[=!-]?/);
+      if (tokenMatch) {
+        const token = tokenMatch[0];
+        const after = lineText.slice(lineText.indexOf(token) + token.length).trim();
+        // Opening delimiter line
+        out.push(makeIndent(baseIndent, cfg) + token);
+        if (!inAsp) {
+          inAsp = true;
+          vbDepth = 0; // only reset when truly entering a new block
+        }
+        if (after.length > 0) {
+          const { isElseLike, isOpener } = classifyVB(after);
+          // Pre (Else/End would outdent, but improbable immediately after <%)
+          out.push(makeIndent(baseIndent + vbDepth, cfg) + normalizeVbSpacing(after));
+          // Post adjustments
+          if (isElseLike) {
+            vbDepth = vbDepth + 1; // body after Else/Case
+          } else if (isOpener) {
+            vbDepth = vbDepth + 1;
+          }
+        }
+        skipStateReset = true; // prevent bottom-of-loop reset wiping vbDepth
+        continue;
+      }
+    }
+
+    // MULTI-LINE CLOSE: line has %> and we are in ASP block, ensure delimiter on its own line
+    if (inAsp && hasAspCloseTok && !hasAspOpenTok) {
+      const before = lineText.replace(/%>.*$/, '').trim();
+      if (before.length > 0) {
+        const { isEnd, isElseLike, isOpener } = classifyVB(before);
+        // Pre adjustments
+        if (isEnd || isElseLike) {
+          vbDepth = Math.max(0, vbDepth - 1);
+        }
+        out.push(makeIndent(baseIndent + vbDepth, cfg) + normalizeVbSpacing(before));
+        // Post
+        if (isElseLike) {
+          vbDepth++;
+        } else if (isOpener) {
+          vbDepth++;
+        }
+      }
+      out.push(makeIndent(baseIndent, cfg) + '%>');
+      inAsp = false;
+      vbDepth = 0;
+      continue;
+    }
+
+    // Inside ASP (regular code line)
+    if (inAsp) {
+      const trimmed = lineText.trim();
+      const isDelimiterOnly = /^(?:<%[\-=!]?|%>)$/.test(trimmed);
+      if (isDelimiterOnly) {
+        out.push(makeIndent(baseIndent, cfg) + trimmed);
+        continue;
+      }
+      const { isEnd, isElseLike, isOpener } = classifyVB(trimmed);
+      // Pre (outdent before printing End/Else/Case)
+      if (isEnd || isElseLike) {
+        vbDepth = Math.max(0, vbDepth - 1);
+      }
+      out.push(makeIndent(baseIndent + vbDepth, cfg) + normalizeVbSpacing(lineText));
+      // Post (increase for openers & Else/Case for their body)
+      if (isElseLike) {
+        vbDepth++;
+      } else if (isOpener) {
+        vbDepth++;
+      }
+      continue;
+    }
+
+    // Outside ASP, just output
+    out.push(makeIndent(baseIndent, cfg) + lineText);
 
   // Update indent for next line
   indent = Math.max(0, indent - preClose + postOpen);
 
   // Track ASP block state transitions after processing the line
-  if (hasAspOpenTok && !hasAspCloseTok) inAsp = true;
-  else if (!hasAspOpenTok && hasAspCloseTok) inAsp = false;
+  if (!skipStateReset) {
+    if (hasAspOpenTok && !hasAspCloseTok) {
+      // Enter ASP block when delimiter appears alone on this line (only if not already inside)
+      if (!inAsp) {
+        inAsp = true;
+        vbDepth = 0;
+      }
+    } else if (!hasAspOpenTok && hasAspCloseTok) {
+      inAsp = false;
+      vbDepth = 0;
+    }
+  }
   // if both tokens are on the same line, keep current inAsp
   }
 
