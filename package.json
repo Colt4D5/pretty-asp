@@ -2,7 +2,7 @@
   "name": "asp-formatter",
   "displayName": "ASP Classic Formatter",
   "description": "Auto-format Classic ASP (.asp) mixing VBScript and HTML. Format whole documents or selections with configurable preferences.",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "publisher": "colton",
   "author": {
     "name": "Colton"
