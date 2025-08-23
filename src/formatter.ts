@@ -120,24 +120,25 @@ export function formatAsp(input: string, document: vscode.TextDocument, eolOverr
 
   const trimmedStart = raw.trimStart();
 
-    // HTML deltas (always consider, but avoid opening void/self-closing tags)
-    if (htmlCloseTag.test(trimmedStart)) {
-      preClose += 1;
-    }
-    const mOpen = trimmedStart.match(htmlOpenTag);
-    let isVoid = false, isSelf = false, isDecl = false, isClosing = false, isHtmlOpenLine = false;
-    if (mOpen) {
-      const tag = mOpen[1].toLowerCase();
-      isVoid = voidTags.has(tag);
-      isSelf = htmlSelfClosingEnd.test(trimmedStart);
-      isDecl = /^<!|^<\?/.test(trimmedStart); // comments/doctype/pi
-      isClosing = htmlCloseTag.test(trimmedStart);
-      isHtmlOpenLine = !isVoid && !isSelf && !isDecl && !isClosing;
-      if (isHtmlOpenLine) {
-        postOpen += 1;
-        // If the same line also includes a closing tag, neutralize the open
-        if (/<\/\s*[a-zA-Z]/.test(trimmedStart)) {
-          postOpen -= 1;
+    // HTML deltas only when NOT inside ASP and the line itself isn't ASP code
+    let isHtmlOpenLine = false;
+    if (!inAsp && !hasAsp) {
+      if (htmlCloseTag.test(trimmedStart)) {
+        preClose += 1;
+      }
+      const mOpen = trimmedStart.match(htmlOpenTag);
+      if (mOpen) {
+        const tag = mOpen[1].toLowerCase();
+        const isVoid = voidTags.has(tag);
+        const isSelf = htmlSelfClosingEnd.test(trimmedStart);
+        const isDecl = /^<!|^<\?/.test(trimmedStart); // comments/doctype/pi
+        const isClosing = htmlCloseTag.test(trimmedStart);
+        isHtmlOpenLine = !isVoid && !isSelf && !isDecl && !isClosing;
+        if (isHtmlOpenLine) {
+          postOpen += 1;
+          if (/<\/\s*[a-zA-Z]/.test(trimmedStart)) {
+            postOpen -= 1; // neutralize open if close also present
+          }
         }
       }
     }
